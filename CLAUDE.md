@@ -9,7 +9,7 @@ Producción: GitHub Pages — https://metroopit.github.io/kipsu-dashboard/ (depl
 - Responder y comentar en español. Términos técnicos en inglés cuando sea estándar.
 - Antes de editar, leer la sección relevante (el archivo es grande; evitar reemplazos a ciegas).
 - Verificar sintaxis JS tras cada cambio:
-  `python3 -c "import re;open('/tmp/_s.js','w').write(re.findall(r'<script>(.*?)</script>',open('index.html',encoding='utf-8').read(),re.S)[-1])" && node -e "new Function(require('fs').readFileSync('/tmp/_s.js','utf8'))"`
+  `node -e "const h=require('fs').readFileSync('index.html','utf8');new Function([...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].pop()[1]);console.log('Sintaxis OK')"`
 - Bottom sheet de hotel: siempre hijo directo de `<body>`, nunca dentro de `#filters-bar`.
 - Si cambia el orden de columnas del Sheet, cambiar código y Sheet en el mismo deploy.
 - Commits pequeños y descriptivos (no "Add files via upload"). Una rama por cambio relevante; merge a `main` = deploy.
@@ -49,7 +49,7 @@ Al agregar un hotel: actualizarlos ambos + los textos fijos "14" (logo-sub, bs-t
 - [ ] `ADMIN_KEY` está en texto plano en el JS público: no protege nada real; rotar y/o mover la validación al Apps Script.
 
 ## Mejoras solicitadas (en orden)
-### 1. Matriz histórica hotel × mes, por KPI
+### 1. Matriz histórica hotel × mes, por KPI — ✅ publicada (10/12/2026)
 Objetivo: ver cómo cerró cada hotel mes a mes en cada KPI y compararlo con los demás hoteles.
 - Panel NUEVO debajo de `#compliance-panel` (se conserva "Histórico de Cumplimiento"). Función sugerida: `renderHotelMonthMatrix()`, llamada desde `renderDashboard()`.
 - Formato: heatmap. Filas = hoteles (`HOTEL_ORDER`, agrupados por país), columnas = meses. Cada celda muestra el valor del KPI y el color verde/amarillo/rojo con los umbrales ya definidos arriba.
