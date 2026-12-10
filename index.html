@@ -2466,7 +2466,7 @@ function buildTrendSVG(curPts, prevPts, kpiKey, W, H, invertDir, metaLine) {
     const y = toY(v);
     const label = kpiKey === 'avgRespSec'
       ? (() => { const h=Math.floor(v/3600),m=Math.floor((v%3600)/60),s=Math.floor(v%60); return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`; })()
-      : kpiKey === 'totalConv' ? Math.round(v) + ''
+      : kpiKey === 'totalConv' ? (yRange < 4 ? v.toFixed(1) : Math.round(v) + '')
       : Math.round(v) + '%';
     return { y: y.toFixed(1), label };
   });
@@ -2532,6 +2532,10 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
   // ── Apply country filter too
   const cFilter = document.getElementById('country-filter').value;
 
+  // Meta de conversaciones por hotel en el período (misma que la tabla)
+  const convMetaHotel = convMetaForPeriod(startDate, endDate2, 1);
+  const convVar = (v, meta) => `var(--${{ 'c-green': 'green', 'c-yellow': 'yellow', 'c-red': 'red' }[convColor(v, meta)] || 'text3'})`;
+
   if (hotelFilter) {
     // ── MODO HOTEL: línea día a día actual vs anterior (igual que antes)
     const curPts  = calcPeriodKPIsByDay(startDate, endDate2, hotelFilter);
@@ -2539,22 +2543,24 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
     const curKPIs  = calcKPIs(allRecords.filter(r => r.dateObj >= startDate && r.dateObj <= endDate2 && r.code === hotelFilter));
     const prevKPIs = calcKPIs(allRecords.filter(r => r.dateObj >= prevStart && r.dateObj <= prevEnd  && r.code === hotelFilter));
 
-    const deltaStr = (cur, prev, invert) => {
+    const deltaStr = (cur, prev, invert, unit) => {
       if (cur === null || prev === null) return '';
       const d = cur - prev;
       const isGood = invert ? d < 0 : d > 0;
       const arrow = d > 0 ? '↑' : d < 0 ? '↓' : '→';
       const col = Math.abs(d) < 0.5 ? 'var(--text3)' : isGood ? 'var(--green)' : 'var(--red)';
-      const label = Math.abs(d) < 0.5 ? 'sin cambio' : (invert ? (d>0?'+':'')+d.toFixed(0)+'s' : (d>0?'+':'')+Math.round(d)+'%');
+      const label = Math.abs(d) < 0.5 ? 'sin cambio' : (invert ? (d>0?'+':'')+d.toFixed(0)+'s' : (d>0?'+':'')+Math.round(d)+unit);
       return `<span style="font-size:11px;font-family:var(--mono);color:${col};margin-left:8px">${arrow} ${label}</span>`;
     };
 
     const chartCard = (title, kpiKey, metaLine, invertDir, curVal, prevVal, fmtFn) => {
-      const delta = deltaStr(curVal, prevVal, invertDir);
+      const delta = deltaStr(curVal, prevVal, invertDir, kpiKey === 'totalConv' ? '' : '%');
       const colCur = kpiKey==='wmsr' ? (curVal>=70?'var(--green)':curVal>=50?'var(--yellow)':'var(--red)')
                    : kpiKey==='tmrr' ? (curVal>=100?'var(--green)':curVal>=80?'var(--yellow)':'var(--red)')
+                   : kpiKey==='totalConv' ? convVar(curVal, convMetaHotel)
                    : (curVal<=600?'var(--green)':curVal<=900?'var(--yellow)':'var(--red)');
-      const metaLabel = kpiKey==='wmsr' ? 'Meta 70%' : kpiKey==='tmrr' ? 'Meta 100%' : 'Meta <10min';
+      const metaLabel = kpiKey==='wmsr' ? 'Meta 70%' : kpiKey==='tmrr' ? 'Meta 100%'
+        : kpiKey==='totalConv' ? `Meta ≥${convMetaHotel} en el período · línea: 1 por día` : 'Meta <10min';
       return `
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:16px;overflow:hidden">
         <div style="padding:16px 20px 12px;border-bottom:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
@@ -2600,7 +2606,7 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
         ${chartCard('WMSR — Welcome Message Sent Ratio','wmsr',70,false,curKPIs.wmsr,prevKPIs.wmsr,v=>Math.round(v)+'%')}
         ${chartCard('TMRR — Team Member Response Rate','tmrr',100,false,curKPIs.tmrr,prevKPIs.tmrr,v=>Math.round(v)+'%')}
         ${chartCard('Avg. Response Time','avgRespSec',600,true,curKPIs.avgRespSec,prevKPIs.avgRespSec,fmtSec)}
-        ${chartCard('Total Conversations','totalConv',30,false,curKPIs.totalConv,prevKPIs.totalConv,v=>Math.round(v)+' conv.')}
+        ${chartCard('Total Conversations','totalConv',CONV_META_MES / 30,false,curKPIs.totalConv,prevKPIs.totalConv,v=>Math.round(v)+' conv.')}
       </div>`;
     return;
   }
@@ -2655,7 +2661,7 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
       if (v === null) return 'rgba(71,85,105,0.2)';
       if (kpiKey === 'wmsr')      return v >= 70  ? 'var(--green)' : v >= 50  ? 'var(--yellow)' : 'var(--red)';
       if (kpiKey === 'tmrr')      return v >= 100 ? 'var(--green)' : v >= 80  ? 'var(--yellow)' : 'var(--red)';
-      if (kpiKey === 'totalConv') return v >= 30  ? 'var(--green)' : v >= 21  ? 'var(--yellow)' : 'var(--red)';
+      if (kpiKey === 'totalConv') return convVar(v, metaVal);
       // avgRespSec: lower is better
       return v <= 600 ? 'var(--green)' : v <= 900 ? 'var(--yellow)' : 'var(--red)';
     };
@@ -2710,7 +2716,7 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
     </svg>`;
   };
 
-  const cardWrap = (title, metaLabel, svgContent, curTotal, prevTotal, fmtFn, colCur) => `
+  const cardWrap = (title, metaLabel, svgContent, curTotal, prevTotal, fmtFn, colCur, aggLabel = 'Promedio') => `
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:16px;overflow:hidden">
       <div style="padding:14px 20px 12px;border-bottom:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
         <div>
@@ -2719,11 +2725,11 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
         </div>
         <div style="display:flex;align-items:center;gap:20px">
           <div style="text-align:right">
-            <div style="font-size:10px;font-family:var(--mono);color:var(--text3)">Promedio anterior</div>
+            <div style="font-size:10px;font-family:var(--mono);color:var(--text3)">${aggLabel} anterior</div>
             <div style="font-family:var(--mono);font-size:13px;color:var(--text2)">${prevTotal!==null?fmtFn(prevTotal):'—'}</div>
           </div>
           <div style="text-align:right">
-            <div style="font-size:10px;font-family:var(--mono);color:var(--text3)">Promedio actual</div>
+            <div style="font-size:10px;font-family:var(--mono);color:var(--text3)">${aggLabel} actual</div>
             <div style="font-family:var(--display);font-size:17px;font-weight:700;color:${curTotal!==null?colCur:'var(--text3)'}">${curTotal!==null?fmtFn(curTotal):'—'}</div>
           </div>
           <div style="display:flex;gap:10px;align-items:center;font-size:10px;font-family:var(--mono)">
@@ -2742,11 +2748,12 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
   const allPrevRecs = allRecords.filter(r => r.dateObj >= prevStart  && r.dateObj <= prevEnd  && (!cFilter || r.country===cFilter));
   const gCur  = calcKPIs(allCurRecs);
   const gPrev = calcKPIs(allPrevRecs);
+  const convMetaTotal = convMetaForPeriod(startDate, endDate2, visibleCodes.length);
 
   const colOf = (v, key) => !v && v !== 0 ? 'var(--text3)'
     : key==='wmsr'      ? (v>=70?'var(--green)':v>=50?'var(--yellow)':'var(--red)')
     : key==='tmrr'      ? (v>=100?'var(--green)':v>=80?'var(--yellow)':'var(--red)')
-    : key==='totalConv' ? (v>=30?'var(--green)':v>=21?'var(--yellow)':'var(--red)')
+    : key==='totalConv' ? convVar(v, convMetaTotal)
     : (v<=600?'var(--green)':v<=900?'var(--yellow)':'var(--red)');
 
   panel.innerHTML = `
@@ -2769,9 +2776,9 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
       ${cardWrap('Avg. Response Time — Tiempo promedio de respuesta','Meta <10min',
           buildBarChart('avgRespSec',600,'AvgResp','Meta <10min',fmtSec),
           gCur.avgRespSec, gPrev.avgRespSec, fmtSec, colOf(gCur.avgRespSec,'avgRespSec'))}
-      ${cardWrap('Total Conversations — Conversaciones totales','Meta ≥30/mes',
-          buildBarChart('totalConv',30,'TotalConv','Meta ≥30/mes',v=>Math.round(v)+' conv.'),
-          gCur.totalConv, gPrev.totalConv, v=>Math.round(v)+' conv.', colOf(gCur.totalConv,'totalConv'))}
+      ${cardWrap('Total Conversations — Conversaciones totales',`Meta ≥${convMetaHotel} por hotel en el período · Total: ≥${convMetaTotal}`,
+          buildBarChart('totalConv',convMetaHotel,'TotalConv','Meta por hotel',v=>Math.round(v)+' conv.'),
+          gCur.totalConv, gPrev.totalConv, v=>Math.round(v)+' conv.', colOf(gCur.totalConv,'totalConv'), 'Total')}
     </div>`;
 }
 
