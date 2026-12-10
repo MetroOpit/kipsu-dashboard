@@ -3242,6 +3242,31 @@ function renderHeatmap() {
 // HISTÓRICO DE CUMPLIMIENTO — Barras apiladas por mes
 // ============================================================================
 
+// ── Helpers mensuales (compartidos por el histórico y la matriz hotel × mes)
+function monthKey(d) {
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+}
+
+function monthLabel(ym) {
+  const [y, mo] = ym.split('-');
+  const names = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+  return names[parseInt(mo)-1] + ' ' + y.slice(2);
+}
+
+// Agrupa todo el historial: { 'YYYY-MM': { CODIGO: [registros] } }
+function groupRecordsByMonth(cFilter) {
+  const byMonth = {};
+  allRecords.forEach(r => {
+    if (!r.dateObj) return;
+    if (cFilter && r.country !== cFilter) return;
+    const key = monthKey(r.dateObj);
+    if (!byMonth[key]) byMonth[key] = {};
+    if (!byMonth[key][r.code]) byMonth[key][r.code] = [];
+    byMonth[key][r.code].push(r);
+  });
+  return byMonth;
+}
+
 function renderComplianceHistory() {
   const panel = document.getElementById('compliance-panel');
   if (!panel) return;
@@ -3249,15 +3274,7 @@ function renderComplianceHistory() {
   const cFilter = document.getElementById('country-filter').value;
 
   // Group all records by YYYY-MM
-  const byMonth = {};
-  allRecords.forEach(r => {
-    if (!r.dateObj) return;
-    if (cFilter && r.country !== cFilter) return;
-    const key = r.dateObj.getFullYear() + '-' + String(r.dateObj.getMonth()+1).padStart(2,'0');
-    if (!byMonth[key]) byMonth[key] = {};
-    if (!byMonth[key][r.code]) byMonth[key][r.code] = [];
-    byMonth[key][r.code].push(r);
-  });
+  const byMonth = groupRecordsByMonth(cFilter);
 
   const months = Object.keys(byMonth).sort();
   if (months.length < 2) {
@@ -3278,11 +3295,7 @@ function renderComplianceHistory() {
     { key: 'avgRespSec', label: 'Avg. Resp.', greenFn: v => v <= 600, yellowFn: v => v > 600 && v <= 900 },
   ];
 
-  const monthLabels = months.map(m => {
-    const [y, mo] = m.split('-');
-    const names = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
-    return names[parseInt(mo)-1] + ' ' + y.slice(2);
-  });
+  const monthLabels = months.map(monthLabel);
 
   const buildStackedChart = (kpi) => {
     const data = months.map(m => {
