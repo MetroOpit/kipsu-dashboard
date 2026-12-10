@@ -787,6 +787,25 @@
   .rk-value { display: inline-block; min-width: 68px; padding: 4px 8px; border-radius: 5px; color: #fff; font-weight: 500; text-align: center; }
   .rk-table strong { font-weight: 500; }
   .rk-table .rk-empty td { color: var(--text2); }
+  .cmp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .cmp-chip {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 10px;
+    border: 1px solid var(--border2); border-radius: 8px; background: transparent;
+    color: var(--text2); font-family: var(--mono); font-size: 11px; cursor: pointer;
+  }
+  .cmp-chip[aria-pressed="true"] { background: var(--surface2); border-color: var(--text2); color: var(--text); }
+  .cmp-chip:disabled { opacity: 0.4; cursor: not-allowed; }
+  .cmp-chip:focus-visible, .cmp-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cmp-legend { margin-bottom: 8px; font-size: 11px; gap: 14px; }
+  .cmp-chart { position: relative; border-radius: 8px; }
+  .cmp-chart svg { display: block; width: 100%; touch-action: pan-y; }
+  .cmp-tip {
+    position: absolute; top: 8px; display: none; pointer-events: none; z-index: 2; min-width: 130px;
+    padding: 8px 10px; border: 1px solid var(--border2); border-radius: 8px; background: var(--surface2);
+    color: var(--text2); font-family: var(--mono); font-size: 11px; line-height: 1.7; white-space: nowrap;
+  }
+  .cmp-tip div { display: flex; align-items: center; gap: 6px; }
+  .cmp-tip strong { color: var(--text); font-weight: 500; min-width: 58px; }
   @media (max-width: 768px) {
     .mx-panel { margin-left: 10px; margin-right: 10px; }
     .mx-toolbar { padding: 10px; }
@@ -1608,6 +1627,11 @@
 
 <!-- MONTHLY RANKING PANEL -->
 <div id="monthly-ranking-panel" class="mx-panel" style="display:none">
+  <!-- Populated dynamically -->
+</div>
+
+<!-- HOTEL COMPARISON PANEL -->
+<div id="compare-panel" class="mx-panel" style="display:none">
   <!-- Populated dynamically -->
 </div>
 
@@ -3596,7 +3620,8 @@ function buildKpiTabs(panelId) {
 
 const MONTHLY_PANELS = [
   { id: 'matrix-panel',          render: data => renderHotelMonthMatrix(data) },
-  { id: 'monthly-ranking-panel', render: data => renderMonthlyRanking(data) }
+  { id: 'monthly-ranking-panel', render: data => renderMonthlyRanking(data) },
+  { id: 'compare-panel',         render: data => renderHotelCompare(data) }
 ];
 
 // Calcula una sola vez y dibuja todos los paneles mensuales
@@ -3833,6 +3858,286 @@ function renderMonthlyRanking(data) {
     </div>
   `;
 }
+
+// ── Comparación multi-hotel por mes
+// Cinco colores validados para daltonismo sobre --surface, cada uno con su marcador.
+// Evitan verde/amarillo/rojo, reservados para los umbrales.
+const COMPARE_STYLES = [
+  { color: '#338ced', shape: 'circle' },
+  { color: '#e76624', shape: 'square' },
+  { color: '#00a888', shape: 'triangle' },
+  { color: '#9887ef', shape: 'diamond' },
+  { color: '#e24d8b', shape: 'down' }
+];
+const COMPARE_GROUP = { color: '#cbd5e1', shape: 'dot' };
+const COMPARE_AXIS = {
+  wmsr:       { meta: 70,  unit: 1,  max: null, tick: v => v + '%' },
+  tmrr:       { meta: 100, unit: 1,  max: 100,  tick: v => v + '%', zoom: true },
+  avgRespSec: { meta: 600, unit: 60, max: 3600, tick: v => v / 60 + ' min' },   // eje limitado a 1 h
+  totalConv:  { meta: CONV_META_MES, unit: 1, max: null, tick: v => String(v) }
+};
+
+let compareSlots = null;   // 5 posiciones fijas (color + marcador); null = selección inicial automática
+let compareGeom  = null;   // geometría de la última gráfica, para el tooltip
+
+// Mejor y peor WMSR del último mes completo dentro del filtro
+function defaultCompareSlots(data) {
+  const wmsr = MONTHLY_KPIS[0];
+  const rows = calcMonthlyRanking(data, wmsr, lastCompleteMonth(data.months, wmsr).key).rows.filter(r => r.value !== null);
+  const picks = rows.length ? [...new Set([rows[0].code, rows[rows.length - 1].code])] : [];
+  return COMPARE_STYLES.map((_, i) => picks[i] || null);
+}
+
+function toggleCompareHotel(code) {
+  const slots = compareSlots || defaultCompareSlots(monthlyData);
+  const at = slots.indexOf(code);
+  if (at >= 0) {
+    slots[at] = null;
+  } else {
+    // Primero una posición libre; si no, la de un hotel oculto por el filtro de país
+    let free = slots.indexOf(null);
+    if (free < 0) free = slots.findIndex(c => !monthlyData.codes.includes(c));
+    if (free < 0) return;
+    slots[free] = code;
+  }
+  compareSlots = slots;
+  redrawMonthlyPanels('compare-panel', `[data-code="${code}"]`);
+}
+
+function markerSVG(shape, x, y, color, hollow, r = 4.5) {
+  const style = hollow
+    ? `fill="var(--surface)" stroke="${color}" stroke-width="2"`
+    : `fill="${color}" stroke="var(--surface)" stroke-width="1.5"`;
+  const pts = list => `<polygon points="${list.map(([dx, dy]) => (x + dx * r).toFixed(1) + ',' + (y + dy * r).toFixed(1)).join(' ')}" ${style}/>`;
+  if (shape === 'square')   return pts([[-0.95,-0.95],[0.95,-0.95],[0.95,0.95],[-0.95,0.95]]);
+  if (shape === 'triangle') return pts([[0,-1.2],[1.15,0.9],[-1.15,0.9]]);
+  if (shape === 'down')     return pts([[0,1.2],[1.15,-0.9],[-1.15,-0.9]]);
+  if (shape === 'diamond')  return pts([[0,-1.3],[1.3,0],[0,1.3],[-1.3,0]]);
+  return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${shape === 'dot' ? r * 0.8 : r}" ${style}/>`;
+}
+
+function markerIcon(s) {
+  return `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${markerSVG(s.shape, 7, 7, s.color, false)}</svg>`;
+}
+
+// Escala con pasos redondos; devuelve los valores de las marcas
+function niceTicks(lo, hi, count) {
+  const raw = (hi - lo) / count || 1;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = Math.max(1, [1, 2, 2.5, 5, 10].map(n => n * mag).find(s => s >= raw));
+  const ticks = [];
+  for (let v = Math.floor(lo / step) * step; v < hi + step - 1e-9; v += step) ticks.push(Math.round(v * 100) / 100);
+  return ticks;
+}
+
+function buildCompareSVG(series, months, kpi, W, H) {
+  const axis = COMPARE_AXIS[kpi.key];
+  const padL = 50, padR = 58, padT = 18, padB = 30;
+  const gW = W - padL - padR, gH = H - padT - padB;
+  const vals = series.flatMap(s => s.values).filter(v => v !== null);
+
+  const dataMax = Math.max(axis.meta, ...vals);
+  const hi = axis.max ? Math.min(axis.max, dataMax) : dataMax;
+  const lo = axis.zoom ? Math.min(axis.meta - 10, ...vals) : 0;
+  let ticks = niceTicks(lo / axis.unit, hi / axis.unit, 4).map(v => v * axis.unit);
+  if (axis.max) ticks = ticks.filter(v => v <= axis.max);
+  const yMin = ticks[0], yMax = Math.max(ticks[ticks.length - 1], hi);
+
+  const toX = i => padL + (months.length <= 1 ? gW / 2 : i / (months.length - 1) * gW);
+  const toY = v => padT + (1 - (Math.min(v, yMax) - yMin) / (yMax - yMin)) * gH;
+  const isPartial = m => isPartialMonth(m, kpi);
+
+  const grid = ticks.map(v => {
+    const y = toY(v).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${padL + gW}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+      <text x="${padL - 8}" y="${y}" fill="var(--text2)" font-size="10" text-anchor="end" dominant-baseline="middle" font-family="monospace">${axis.tick(v)}</text>`;
+  }).join('');
+
+  // Etiquetas de mes sin encimarse, siempre con la última
+  const every = Math.ceil(46 / (gW / Math.max(1, months.length - 1)));
+  const xLabels = months.map((m, i) => (months.length - 1 - i) % every ? ''
+    : `<text x="${toX(i).toFixed(1)}" y="${padT + gH + 18}" fill="var(--text2)" font-size="10" text-anchor="middle" font-family="monospace">${m.label}</text>`).join('');
+
+  const metaY = toY(axis.meta).toFixed(1);
+  const meta = `<line x1="${padL}" y1="${metaY}" x2="${padL + gW}" y2="${metaY}" stroke="rgba(245,158,11,0.9)" stroke-width="1.5" stroke-dasharray="6,3"/>`;
+
+  // Valor real de los puntos recortados, en la primera fila libre bajo el borde
+  const placed = [];
+  const clipNote = (v, x, y) => {
+    const txt = '↑' + axis.tick(Math.round(v / axis.unit) * axis.unit);
+    const half = txt.length * 3.1 + 2;
+    const cx = Math.min(Math.max(x, padL + half), padL + gW - half + 10);
+    let row = 0;
+    while (placed.some(p => p.row === row && Math.abs(p.cx - cx) < p.half + half)) row++;
+    placed.push({ row, cx, half });
+    return `<text x="${cx.toFixed(1)}" y="${(y + 18 + row * 13).toFixed(1)}" fill="var(--text)" font-size="10" text-anchor="middle" font-family="monospace" style="paint-order:stroke;stroke:var(--surface);stroke-width:4px">${txt}</text>`;
+  };
+  const marks = series.map(s => {
+    let lines = '', points = '', notes = '';
+    s.values.forEach((v, i) => {
+      if (v === null) return;   // sin datos: hueco, nunca cero
+      const x = toX(i), y = toY(v);
+      const prev = i > 0 ? s.values[i - 1] : null;
+      if (prev !== null && months[i - 1].key === prevMonthKey(months[i].key)) {
+        const dash = isPartial(months[i]) || isPartial(months[i - 1]) ? ' stroke-dasharray="3,4"' : '';
+        lines += `<line x1="${toX(i - 1).toFixed(1)}" y1="${toY(prev).toFixed(1)}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${s.color}" stroke-width="2" stroke-linecap="round"${dash}/>`;
+      }
+      points += markerSVG(s.shape, x, y, s.color, isPartial(months[i]));
+      if (v > yMax) notes += clipNote(v, x, y);
+    });
+    return { lines, points, notes };
+  });
+
+  // Nombre al final de cada línea, separados para que no se encimen
+  const ends = series.map(s => {
+    const i = s.values.reduce((last, v, j) => v === null ? last : j, -1);
+    return i < 0 ? null : { s, i, y: toY(s.values[i]) };
+  }).filter(Boolean).sort((a, b) => a.y - b.y);
+  const gap = 13;
+  ends.forEach((e, k) => { e.ly = k ? Math.max(e.y, ends[k - 1].ly + gap) : e.y; });
+  let limit = padT + gH + 4;
+  for (let k = ends.length - 1; k >= 0; k--) { ends[k].ly = Math.min(ends[k].ly, limit); limit = ends[k].ly - gap; }
+  const endLabels = ends.map(e => `
+    <line x1="${(toX(e.i) + 6).toFixed(1)}" y1="${e.y.toFixed(1)}" x2="${padL + gW + 14}" y2="${e.ly.toFixed(1)}" stroke="${e.s.color}" stroke-width="1" opacity="0.5"/>
+    <text x="${padL + gW + 17}" y="${e.ly.toFixed(1)}" fill="var(--text)" font-size="11" dominant-baseline="middle" font-family="monospace">${e.s.name}</text>`).join('');
+
+  compareGeom = { W, xs: months.map((_, i) => toX(i)) };
+  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
+    ${grid}${meta}
+    <line id="compare-cross" y1="${padT}" y2="${padT + gH}" stroke="rgba(148,163,184,0.5)" stroke-width="1" visibility="hidden"/>
+    ${endLabels}${marks.map(m => m.lines).join('')}${marks.map(m => m.points).join('')}${marks.map(m => m.notes).join('')}${xLabels}
+  </svg>`;
+}
+
+function showCompareTip(i) {
+  const chart = document.querySelector('#compare-panel .cmp-chart');
+  if (!chart || !compareGeom) return;
+  const tip = chart.querySelector('.cmp-tip');
+  const cross = document.getElementById('compare-cross');
+  compareGeom.active = i;
+  if (i === null) {
+    tip.style.display = 'none';
+    cross.setAttribute('visibility', 'hidden');
+    return;
+  }
+  const x = compareGeom.xs[i];
+  cross.setAttribute('x1', x);
+  cross.setAttribute('x2', x);
+  cross.setAttribute('visibility', 'visible');
+  tip.innerHTML = compareGeom.tips[i];
+  tip.style.display = 'block';
+  // Al lado del cursor, sin salirse de la gráfica
+  const px = x / compareGeom.W * chart.clientWidth;
+  const left = px + 14 + tip.offsetWidth > chart.clientWidth ? px - tip.offsetWidth - 14 : px + 14;
+  tip.style.left = Math.max(0, left) + 'px';
+}
+
+function bindCompareEvents(chart) {
+  const nearest = e => {
+    const r = chart.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * compareGeom.W;
+    return compareGeom.xs.reduce((best, v, i, xs) => Math.abs(v - x) < Math.abs(xs[best] - x) ? i : best, 0);
+  };
+  chart.addEventListener('pointermove', e => showCompareTip(nearest(e)));
+  chart.addEventListener('pointerdown', e => showCompareTip(nearest(e)));
+  chart.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') showCompareTip(null); });
+  chart.addEventListener('blur', () => showCompareTip(null));
+  chart.addEventListener('keydown', e => {
+    const last = compareGeom.xs.length - 1;
+    const cur = compareGeom.active ?? null;
+    if (e.key === 'ArrowLeft')       showCompareTip(cur === null ? last : Math.max(0, cur - 1));
+    else if (e.key === 'ArrowRight') showCompareTip(cur === null ? last : Math.min(last, cur + 1));
+    else if (e.key === 'Escape')     showCompareTip(null);
+    else return;
+    e.preventDefault();
+  });
+}
+
+function renderHotelCompare(data) {
+  const panel = document.getElementById('compare-panel');
+  const { codes, byHotel, global } = data;
+  const kpi = currentMonthlyKpi();
+  const isConv = kpi.key === 'totalConv';
+  // Solo meses en los que el KPI existe (Conversaciones empieza en marzo de 2026)
+  const months = data.months.filter(m => coverageFor(m, kpi).days > 0);
+  const cFilter = document.getElementById('country-filter').value;
+
+  const slots = compareSlots || defaultCompareSlots(data);
+  const selected = slots.map((code, i) => ({ code, ...COMPARE_STYLES[i] })).filter(s => s.code && codes.includes(s.code));
+  const full = selected.length >= COMPARE_STYLES.length;
+
+  const series = selected.map(s => ({
+    ...s, name: s.code,
+    values: months.map(m => byHotel[s.code][m.key][kpi.key]),
+    fmt: i => kpi.fmt(byHotel[s.code][months[i].key])
+  }));
+  // Promedio del grupo: ratio ponderado; en Conversaciones, total ÷ hoteles del filtro
+  const groupValue = m => {
+    const v = global[m.key][kpi.key];
+    return isConv && v !== null ? v / codes.length : v;
+  };
+  series.push({
+    ...COMPARE_GROUP, name: 'Grupo', values: months.map(groupValue),
+    fmt: i => {
+      const v = groupValue(months[i]);
+      return isConv ? (v < 10 ? v.toFixed(1) : String(Math.round(v))) : kpi.fmt(global[months[i].key]);
+    }
+  });
+
+  const chips = codes.map(code => {
+    const s = selected.find(x => x.code === code);
+    return `<button type="button" class="cmp-chip" data-code="${code}" aria-pressed="${!!s}"${!s && full ? ' disabled title="Máximo 5 hoteles"' : ''} onclick="toggleCompareHotel('${code}')">${s ? markerIcon(s) : ''}${code}</button>`;
+  }).join('');
+
+  const clipped = kpi.key === 'avgRespSec' && series.some(s => s.values.some(v => v > COMPARE_AXIS.avgRespSec.max));
+  const partials = months.filter(m => isPartialMonth(m, kpi));
+  const notes = [
+    kpi.name,
+    isConv ? `Meta ${CONV_META_MES}/mes por hotel` + (partials.length ? ` (proporcional en meses parciales: ${partials.map(m => m.label + ' = ' + m.convMetaHotel).join(', ')})` : '') : kpi.meta,
+    kpi.key === 'avgRespSec' ? 'Menos tiempo es mejor' : '',
+    clipped ? 'Eje limitado a 60 min; ↑ marca los valores mayores' : ''
+  ].filter(Boolean);
+
+  const line = (color, dash) => `<svg width="20" height="8" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" stroke="${color}" stroke-width="2"${dash ? ` stroke-dasharray="${dash}"` : ''}/></svg>`;
+  panel.innerHTML = `
+    <div class="section-header" style="margin-bottom:16px">
+      <div class="section-title">Comparación entre Hoteles</div>
+      <div class="section-count">${selected.length} de ${COMPARE_STYLES.length} hoteles elegidos${cFilter ? ' · ' + cFilter : ''} · Evolución mensual</div>
+    </div>
+    <div class="mx-card">
+      <div class="mx-toolbar">${buildKpiTabs('compare-panel')}</div>
+      <div class="mx-body">
+        <div class="cmp-chips" role="group" aria-label="Hoteles a comparar (máximo 5)">${chips}</div>
+        <div class="mx-note">${escHtml(notes.join(' · '))}</div>
+        <div class="mx-legend cmp-legend">
+          <span>${markerIcon(COMPARE_GROUP)}Grupo: promedio de ${codes.length} hoteles</span>
+          <span>${line('rgba(245,158,11,0.9)', '6,3')}Meta</span>
+          ${partials.length ? `<span><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${markerSVG('circle', 7, 7, 'var(--text2)', true)}</svg>Mes parcial</span>` : ''}
+        </div>
+        <div class="cmp-chart" tabindex="0" role="img" aria-label="${kpi.name} por mes: ${series.map(s => s.name).join(', ')}. Usa las flechas para recorrer los meses; todos los valores están en la matriz."></div>
+      </div>
+    </div>
+  `;
+
+  const chart = panel.querySelector('.cmp-chart');
+  chart.innerHTML = buildCompareSVG(series, months, kpi, Math.max(300, chart.clientWidth), 320) + '<div class="cmp-tip"></div>';
+  compareGeom.tips = months.map((m, i) => {
+    const c = coverageFor(m, kpi);
+    return `<div>${m.label}${isPartialMonth(m, kpi) ? ` · parcial ${c.days}/${c.daysInMonth} d` : ''}</div>`
+      + series.map(s => `<div>${markerIcon(s)}<strong>${s.values[i] === null ? '—' : s.fmt(i)}</strong>${s.name}</div>`).join('');
+  });
+  bindCompareEvents(chart);
+}
+
+// La gráfica se dibuja a escala 1:1: rehacerla si cambia el ancho (giro del móvil, ventana)
+let compareResizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(compareResizeTimer);
+  compareResizeTimer = setTimeout(() => {
+    const chart = document.querySelector('#compare-panel .cmp-chart');
+    if (chart && chart.clientWidth && Math.max(300, chart.clientWidth) !== compareGeom.W) renderHotelCompare(monthlyData);
+  }, 150);
+});
 
 // ============================================================================
 // RANKING + ALERTS PANEL (Opción 4)
