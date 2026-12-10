@@ -773,12 +773,32 @@
   .mx-red    { background: rgba(239,68,68,0.7); }
   .mx-dim    { background: rgba(30,40,64,0.6); }
   .mx-is-partial { outline: 1px dashed rgba(255,255,255,0.55); outline-offset: -2px; }
+  .mx-note { font-family: var(--mono); font-size: 11px; color: var(--text2); margin-bottom: 8px; }
+  .mx-select { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--text2); }
+  .rk-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  .rk-table th { padding: 6px 8px; color: var(--text2); font-size: 10px; font-weight: 500; text-align: left; white-space: nowrap; }
+  .rk-table td { padding: 6px 8px; border-top: 1px solid var(--border); white-space: nowrap; }
+  .rk-table .rk-num { text-align: right; }
+  .rk-table .rk-pos { width: 44px; color: var(--text2); }
+  .rk-table .rk-country { color: var(--text2); font-size: 10px; }
+  .rk-table .rk-bar { width: 40%; }
+  .rk-track { height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; }
+  .rk-fill { height: 100%; border-radius: 3px; }
+  .rk-value { display: inline-block; min-width: 68px; padding: 4px 8px; border-radius: 5px; color: #fff; font-weight: 500; text-align: center; }
+  .rk-table strong { font-weight: 500; }
+  .rk-table .rk-empty td { color: var(--text2); }
   @media (max-width: 768px) {
     .mx-panel { margin-left: 10px; margin-right: 10px; }
     .mx-toolbar { padding: 10px; }
     .mx-tabs { width: 100%; }
     .mx-tab { flex: 1; padding: 8px 4px; font-size: 11px; }
     .mx-body { padding: 10px; }
+    .mx-select select { flex: 1; }
+    .rk-table .rk-bar { display: none; }
+    .rk-table th, .rk-table td { padding: 6px 4px; }
+    .rk-table .rk-country { display: block; }
+    .rk-table .rk-pos { width: 30px; }
+    .rk-value { min-width: 58px; padding: 4px 5px; }
   }
   @media (max-width: 390px) {
     .mx-panel { margin-left: 6px; margin-right: 6px; }
@@ -1583,6 +1603,11 @@
 
 <!-- HOTEL × MONTH MATRIX PANEL -->
 <div id="matrix-panel" class="mx-panel" style="display:none">
+  <!-- Populated dynamically -->
+</div>
+
+<!-- MONTHLY RANKING PANEL -->
+<div id="monthly-ranking-panel" class="mx-panel" style="display:none">
   <!-- Populated dynamically -->
 </div>
 
@@ -2762,7 +2787,7 @@ function hideMainDashboard() {
   document.getElementById('trend-panel').style.display = 'none';
   document.getElementById('heatmap-panel').style.display = 'none';
   document.getElementById('compliance-panel').style.display = 'none';
-  document.getElementById('matrix-panel').style.display = 'none';
+  MONTHLY_PANELS.forEach(p => { document.getElementById(p.id).style.display = 'none'; });
 }
 
 function setPeriod(p, btn) {
@@ -3570,7 +3595,8 @@ function buildKpiTabs(panelId) {
 }
 
 const MONTHLY_PANELS = [
-  { id: 'matrix-panel', render: data => renderHotelMonthMatrix(data) }
+  { id: 'matrix-panel',          render: data => renderHotelMonthMatrix(data) },
+  { id: 'monthly-ranking-panel', render: data => renderMonthlyRanking(data) }
 ];
 
 // Calcula una sola vez y dibuja todos los paneles mensuales
@@ -3663,7 +3689,7 @@ function renderHotelMonthMatrix({ months, codes, byHotel, global }) {
         </div>
       </div>
       <div class="mx-body">
-        <div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-bottom:8px">${kpi.name} · ${escHtml(metaNote)}</div>
+        <div class="mx-note">${kpi.name} · ${escHtml(metaNote)}</div>
         <div class="mx-scroll">
           <table class="mx-table">
             <thead><tr><th scope="col" class="mx-hotel">Hotel</th>${headCells}</tr></thead>
@@ -3674,6 +3700,135 @@ function renderHotelMonthMatrix({ months, codes, byHotel, global }) {
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+  `;
+}
+
+// ── Ranking mensual con variación
+let rankingMonth = '';   // 'YYYY-MM' elegido; '' = último mes completo
+
+function prevMonthKey(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return monthKey(new Date(y, m - 2, 1));
+}
+
+function fmtHMS(sec) {
+  return [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), Math.floor(sec % 60)]
+    .map(n => String(n).padStart(2, '0')).join(':');
+}
+
+function lastCompleteMonth(months, kpi) {
+  const complete = months.filter(m => !coverageFor(m, kpi).partial);
+  return complete[complete.length - 1] || months[months.length - 1];
+}
+
+// Ordena del mejor al peor; empates comparten posición (1, 1, 3…) y sin datos al final
+function calcMonthlyRanking({ months, codes, byHotel }, kpi, ym) {
+  const month = months.find(m => m.key === ym);
+  const prev  = months.find(m => m.key === prevMonthKey(ym)) || null;
+  const lowerIsBetter = kpi.key === 'avgRespSec';
+  // Las conversaciones son una suma: un mes parcial no es comparable con uno completo
+  const comparable = prev !== null
+    && !(kpi.key === 'totalConv' && (coverageFor(month, kpi).partial || coverageFor(prev, kpi).partial));
+
+  const rows = codes.map(code => {
+    const value = byHotel[code][ym][kpi.key];
+    const prevValue = prev ? byHotel[code][prev.key][kpi.key] : null;
+    const delta = comparable && value !== null && prevValue !== null ? value - prevValue : null;
+    return { code, kpis: byHotel[code][ym], value, prevValue, delta };
+  });
+  rows.sort((a, b) => {
+    if (a.value === null || b.value === null) return (a.value === null) - (b.value === null);
+    return lowerIsBetter ? a.value - b.value : b.value - a.value;
+  });
+  rows.forEach((r, i) => {
+    r.pos = r.value === null ? null : (i > 0 && rows[i - 1].value === r.value ? rows[i - 1].pos : i + 1);
+  });
+  rows.forEach(r => { r.tied = r.pos !== null && rows.filter(o => o.pos === r.pos).length > 1; });
+  return { month, prev, comparable, rows };
+}
+
+function setRankingMonth(ym) {
+  rankingMonth = ym;
+  redrawMonthlyPanels('monthly-ranking-panel', '#ranking-month');
+}
+
+function buildDeltaCell(r, kpi) {
+  if (r.delta === null) return '<span style="color:var(--text2)" title="Sin mes anterior comparable">—</span>';
+  const abs = Math.abs(r.delta);
+  const isPct = kpi.key === 'wmsr' || kpi.key === 'tmrr';
+  const minChange = isPct ? 0.05 : 1;
+  if (abs < minChange) return '<span style="color:var(--text2)">= sin cambio</span>';
+  const improved = kpi.key === 'avgRespSec' ? r.delta < 0 : r.delta > 0;
+  const txt = isPct ? (abs < 1 ? abs.toFixed(1) : Math.round(abs)) + ' pts'
+    : kpi.key === 'avgRespSec' ? fmtHMS(abs)
+    : String(Math.round(abs));
+  return `<span style="color:${improved ? 'var(--green)' : 'var(--red)'}" title="${improved ? 'Mejoró' : 'Empeoró'}">${r.delta > 0 ? '▲' : '▼'} ${txt}</span>`;
+}
+
+function renderMonthlyRanking(data) {
+  const panel = document.getElementById('monthly-ranking-panel');
+  const { months, codes } = data;
+  const cFilter = document.getElementById('country-filter').value;
+  const kpi = currentMonthlyKpi();
+
+  const ym = months.some(m => m.key === rankingMonth) ? rankingMonth : lastCompleteMonth(months, kpi).key;
+  const { month, prev, comparable, rows } = calcMonthlyRanking(data, kpi, ym);
+  const isPct = kpi.key === 'wmsr' || kpi.key === 'tmrr';
+  const maxVal = isPct ? 100 : Math.max(1, ...rows.map(r => r.value || 0));
+
+  const bodyRows = rows.map(r => {
+    const hotel = `<td><strong>${r.code}</strong> <span class="rk-country">${HOTEL_COUNTRY[r.code]}</span></td>`;
+    if (r.value === null) {
+      return `<tr class="rk-empty"><td class="rk-pos">—</td>${hotel}<td class="rk-bar"></td><td class="rk-num"><span class="rk-value mx-dim">—</span></td><td class="rk-num">Sin datos</td></tr>`;
+    }
+    const cls = kpi.color(r.value, month.convMetaHotel).replace('c-', 'mx-');
+    return `<tr>
+      <td class="rk-pos"${r.tied ? ' title="Empate"' : ''}>${r.pos}${r.tied ? '=' : ''}</td>
+      ${hotel}
+      <td class="rk-bar"><div class="rk-track"><div class="rk-fill ${cls}" style="width:${Math.min(100, r.value / maxVal * 100).toFixed(1)}%"></div></div></td>
+      <td class="rk-num"><span class="rk-value ${cls}">${kpi.fmt(r.kpis)}</span></td>
+      <td class="rk-num">${buildDeltaCell(r, kpi)}</td>
+    </tr>`;
+  }).join('');
+
+  const partialTxt = m => {
+    const c = coverageFor(m, kpi);
+    return isPartialMonth(m, kpi) ? `${m.label} es parcial (${c.days}/${c.daysInMonth} días)` : '';
+  };
+  const notes = [
+    kpi.name,
+    kpi.key === 'totalConv' ? `Meta de ${month.label}: ${month.convMetaHotel} por hotel` : kpi.meta,
+    kpi.key === 'avgRespSec' ? 'Menos tiempo es mejor' : '',
+    partialTxt(month),
+    prev ? partialTxt(prev) : '',
+    prev && !comparable ? 'sin variación: los meses no son comparables' : ''
+  ].filter(Boolean);
+
+  panel.innerHTML = `
+    <div class="section-header" style="margin-bottom:16px">
+      <div class="section-title">Ranking Mensual</div>
+      <div class="section-count">${codes.length} hoteles${cFilter ? ' · ' + cFilter : ''} · ▲▼ frente al mes anterior</div>
+    </div>
+    <div class="mx-card">
+      <div class="mx-toolbar">
+        ${buildKpiTabs('monthly-ranking-panel')}
+        <label class="mx-select">Mes:
+          <select id="ranking-month" onchange="setRankingMonth(this.value)">
+            ${[...months].reverse().map(m => `<option value="${m.key}"${m.key === ym ? ' selected' : ''}>${m.label}${isPartialMonth(m, kpi) ? ' (parcial)' : ''}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div class="mx-body">
+        <div class="mx-note">${escHtml(notes.join(' · '))}</div>
+        <table class="rk-table">
+          <thead><tr>
+            <th scope="col" class="rk-pos">Pos.</th><th scope="col">Hotel</th><th scope="col" class="rk-bar"></th>
+            <th scope="col" class="rk-num">${month.label}</th><th scope="col" class="rk-num">${prev ? 'vs. ' + prev.label : 'Variación'}</th>
+          </tr></thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
       </div>
     </div>
   `;
