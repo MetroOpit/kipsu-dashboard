@@ -28,7 +28,7 @@ H Total Conversation (cols[7]) · I Total Team Response Time, segundos (cols[8])
 | WMSR | WelcomeSent(J) / CountCheckin × 100 | ≥ 70% | ≥70 / 50–69 / <50 |
 | TMRR | MsgResp / (MsgResp+NoResp) × 100 | 100% | ≥100 / 80–99 / <80 |
 | Avg. Response Time | TotalTime(I) / MsgResp | < 600 s | ≤600 / 601–900 / >900 |
-| Total Conversations | Suma col H (desde 29/03/2026) | ≥ 30/mes (prorrateada al período) | ≥meta / ≥70% meta / <70% |
+| Total Conversations | Suma col H (desde 29/03/2026) | ≥ 30/mes por hotel, prorrateada a los días con datos del período (`convMetaForPeriod`) | ≥meta / ≥70% meta / <70% |
 
 ## Configuración de hoteles
 Son 14 hoteles: los únicos que usan Kipsu (los demás hoteles de la compañía son de otra marca y no usan esta herramienta). No agregar hoteles que no estén en Kipsu.
@@ -46,7 +46,8 @@ Paneles mensuales (matriz, ranking, comparación): `renderMonthlyPanels` calcula
 
 ## Pendientes conocidos
 - [ ] Confirmar que el Sheet ya tiene el orden H/I/J nuevo y que el Apps Script devuelve A–J.
-- [ ] Umbral de Conv por hotel en la tabla (fijo ≥5 / 2–4 / <2): prorratear al período.
+- [x] Umbral de Conv por hotel en la tabla y la tarjeta: prorrateado al período.
+- [ ] Panel de Tendencia (`renderTrendCharts`): la meta de Conv sigue fija en 30, sin prorratear por período ni por número de hoteles.
 - [ ] Persistencia de filtros tras recargar (↻): forzar `onCountryChange()`.
 - [ ] `buildSparkline()` definida y sin uso: reutilizar o eliminar.
 - [ ] `ADMIN_KEY` está en texto plano en el JS público: no protege nada real; rotar y/o mover la validación al Apps Script.

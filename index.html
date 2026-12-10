@@ -3059,12 +3059,14 @@ function renderDashboard() {
   const wmsrState = global.wmsr !== null ? (global.wmsr >= 70 ? 'green' : global.wmsr >= 50 ? 'yellow' : 'red') : 'blue';
   const tmrrState = global.tmrr !== null ? (global.tmrr >= 100 ? 'green' : global.tmrr >= 80 ? 'yellow' : 'red') : 'blue';
   const avgState  = global.avgRespSec !== null ? (global.avgRespSec <= 600 ? 'green' : global.avgRespSec <= 900 ? 'yellow' : 'red') : 'blue';
-  // Total Conversations: meta 30/mes prorrateada al período
-  const periodDaysForConv = Math.round((endDate2 - startDate) / 86400000) + 1;
-  const convMetaProrated  = Math.round(30 * periodDaysForConv / 30);
-  const convState = global.totalConv !== null
-    ? (global.totalConv >= convMetaProrated ? 'green' : global.totalConv >= convMetaProrated * 0.7 ? 'yellow' : 'red')
-    : 'blue';
+  // Total Conversations: meta 30/mes por hotel, prorrateada a los días con datos del período
+  const cFilterConv   = document.getElementById('country-filter').value;
+  const convHotels    = document.getElementById('hotel-filter').value ? 1
+    : HOTEL_ORDER.filter(code => !cFilterConv || HOTEL_COUNTRY[code] === cFilterConv).length;
+  const convMetaHotel = convMetaForPeriod(startDate, endDate2, 1);
+  const convMetaTotal = convMetaForPeriod(startDate, endDate2, convHotels);
+  const convClass     = convColor(global.totalConv, convMetaTotal);
+  const convState     = global.totalConv !== null ? convClass.replace('c-', '') : 'blue';
 
   kpiSummary.innerHTML = `
     <div class="kpi-card ${wmsrState} fade-in">
@@ -3087,9 +3089,9 @@ function renderDashboard() {
     </div>
     <div class="kpi-card ${convState} fade-in">
       <div class="kpi-name"><span class="kpi-name-full">Total Conversations</span><span class="kpi-name-short">Conv.</span></div>
-      <div class="kpi-val" style="color:${global.totalConv === null ? 'var(--text3)' : global.totalConv >= convMetaProrated ? 'var(--green)' : global.totalConv >= convMetaProrated*0.7 ? 'var(--yellow)' : 'var(--red)'}">${global.totalConv !== null ? global.totalConv : '—'}</div>
-      <div class="kpi-meta">${global.totalConv !== null ? 'Meta período: ' + convMetaProrated + ' conv.' : 'Sin datos aún (desde 29/03/2026)'}</div>
-      <div class="kpi-target">Meta: ≥30/mes</div>
+      <div class="kpi-val ${convClass}">${global.totalConv !== null ? global.totalConv : '—'}</div>
+      <div class="kpi-meta">${global.totalConv !== null ? 'Meta período: ' + convMetaTotal + ' conv.' + (convHotels > 1 ? ' · ' + convHotels + ' hoteles' : '') : 'Sin datos aún (desde 29/03/2026)'}</div>
+      <div class="kpi-target">Meta: ≥${CONV_META_MES}/mes por hotel</div>
     </div>
   `;
 
@@ -3126,10 +3128,7 @@ function renderDashboard() {
       const wc = wmsrColor(h.wmsr);
       const tc = tmrrColor(h.tmrr);
       const ac = avgRespColor(h.avgRespSec);
-      const convColor = h.totalConv === null ? 'c-dim'
-        : h.totalConv >= 5 ? 'c-green'
-        : h.totalConv >= 2 ? 'c-yellow'
-        : 'c-red';
+      const cc = convColor(h.totalConv, convMetaHotel);
 
       const wPct = h.wmsr !== null ? Math.min(100, h.wmsr) : 0;
       const tPct = h.tmrr !== null ? Math.min(100, h.tmrr) : 0;
@@ -3157,9 +3156,9 @@ function renderDashboard() {
             <span class="kpi-cell ${ac}">${h.avgRespFmt}</span>
           </td>
           <td>
-            <span class="kpi-cell ${convColor}">${h.totalConv !== null ? h.totalConv : '—'}</span>
+            <span class="kpi-cell ${cc}">${h.totalConv !== null ? h.totalConv : '—'}</span>
           </td>
-          <td>${getStatusBadge(h)}</td>
+          <td>${getStatusBadge(h, convMetaHotel)}</td>
         </tr>
       `;
     });
@@ -3178,7 +3177,7 @@ function renderDashboard() {
             <th>WMSR <span style="color:var(--text3);font-weight:400">(meta 70%)</span></th>
             <th>TMRR <span style="color:var(--text3);font-weight:400">(meta 100%)</span></th>
             <th>Avg. Resp. <span style="color:var(--text3);font-weight:400">(meta &lt;10min)</span></th>
-            <th>Conv. <span style="color:var(--text3);font-weight:400">(meta ≥30/mes)</span></th>
+            <th>Conv. <span style="color:var(--text3);font-weight:400">(meta ≥${convMetaHotel} en el período)</span></th>
             <th>Estado</th>
           </tr>
         </thead>
@@ -3565,6 +3564,25 @@ function monthCoverage(ym, from, to) {
   return { days, daysInMonth, partial: days < daysInMonth };
 }
 
+// Meta de conversaciones para n hoteles durante una fracción de mes (1 = mes completo)
+function convMetaFor(nHotels, monthShare) {
+  return Math.max(1, Math.round(CONV_META_MES * nHotels * monthShare));
+}
+
+// Meta de un período cualquiera: suma la fracción de cada mes que tiene datos,
+// así un mes completo da lo mismo que en la matriz
+function convMetaForPeriod(from, to, nHotels) {
+  const times = allRecords.filter(r => r.dateObj).map(r => r.dateObj.getTime());
+  const start = new Date(Math.max(from, CONV_START, Math.min(...times)));
+  const end   = new Date(Math.min(to, Math.max(...times)));
+  let share = 0;
+  for (let d = new Date(start.getFullYear(), start.getMonth(), 1); d <= end; d.setMonth(d.getMonth() + 1)) {
+    const cov = monthCoverage(monthKey(d), start, end);
+    share += cov.days / cov.daysInMonth;
+  }
+  return convMetaFor(nHotels, share);
+}
+
 // KPIs mensuales ponderados por hotel y del grupo (todos los hoteles del filtro).
 // La cobertura sale de las fechas de todo el historial, no de cada hotel:
 // un hotel que dejó de reportar no reduce su propia meta.
@@ -3581,7 +3599,7 @@ function calcMonthlyKPIsByHotel(cFilter) {
   const months = times.length ? Object.keys(byMonth).sort().map(ym => {
     const cov     = monthCoverage(ym, firstDate, lastDate);
     const convCov = monthCoverage(ym, convFrom, lastDate);
-    const convMeta = n => Math.max(1, Math.round(CONV_META_MES * n * convCov.days / convCov.daysInMonth));
+    const convMeta = n => convMetaFor(n, convCov.days / convCov.daysInMonth);
     return { key: ym, label: monthLabel(ym), cov, convCov,
              convMetaHotel: convMeta(1), convMetaGlobal: convMeta(codes.length) };
   }) : [];
@@ -4254,14 +4272,14 @@ function renderRanking(recs) {
   `;
 }
 
-function getStatusBadge(h) {
+function getStatusBadge(h, convMeta) {
   if (h.records === 0) return `<span class="badge" style="background:rgba(71,85,105,0.2);color:var(--text3);border:1px solid var(--border2)">— Sin datos</span>`;
 
   const wOk = h.wmsr !== null && h.wmsr >= 70;
   const tOk = h.tmrr !== null && h.tmrr >= 100;
   const aOk = h.avgRespSec !== null && h.avgRespSec <= 600;
   const hasConvData = h.totalConv !== null && h.totalConv !== undefined;
-  const cOk = hasConvData && h.totalConv >= 5;
+  const cOk = hasConvData && h.totalConv >= convMeta;
 
   const totalMetas = [true, true, true, hasConvData].filter(Boolean).length;
   const score = [wOk, tOk, aOk, hasConvData && cOk].filter(Boolean).length;
