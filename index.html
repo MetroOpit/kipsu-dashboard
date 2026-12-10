@@ -721,8 +721,8 @@
     #ranking-panel { margin-left: 6px; margin-right: 6px; }
   }
 
-  /* ── MATRIZ HISTÓRICA HOTEL × MES ── */
-  #matrix-panel { position: relative; z-index: 10; margin: 0 40px 40px; }
+  /* ── PANELES MENSUALES (matriz, ranking, comparación) ── */
+  .mx-panel { position: relative; z-index: 10; margin: 0 40px 40px; }
   .mx-card {
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 16px; overflow: hidden;
@@ -774,14 +774,14 @@
   .mx-dim    { background: rgba(30,40,64,0.6); }
   .mx-is-partial { outline: 1px dashed rgba(255,255,255,0.55); outline-offset: -2px; }
   @media (max-width: 768px) {
-    #matrix-panel { margin-left: 10px; margin-right: 10px; }
+    .mx-panel { margin-left: 10px; margin-right: 10px; }
     .mx-toolbar { padding: 10px; }
     .mx-tabs { width: 100%; }
     .mx-tab { flex: 1; padding: 8px 4px; font-size: 11px; }
     .mx-body { padding: 10px; }
   }
   @media (max-width: 390px) {
-    #matrix-panel { margin-left: 6px; margin-right: 6px; }
+    .mx-panel { margin-left: 6px; margin-right: 6px; }
   }
 
   .kpi-name {
@@ -1582,7 +1582,7 @@
 </div>
 
 <!-- HOTEL × MONTH MATRIX PANEL -->
-<div id="matrix-panel" style="display:none">
+<div id="matrix-panel" class="mx-panel" style="display:none">
   <!-- Populated dynamically -->
 </div>
 
@@ -3144,7 +3144,7 @@ function renderDashboard() {
   renderTrendCharts(startDate, endDate2, hFilter);
   renderHeatmap();
   renderComplianceHistory();
-  renderHotelMonthMatrix();
+  renderMonthlyPanels();
 }
 
 // ============================================================================
@@ -3472,13 +3472,14 @@ function renderComplianceHistory() {
 }
 
 // ============================================================================
-// MATRIZ HISTÓRICA — KPI mensual por hotel
+// PANELES MENSUALES — KPI por hotel y mes (cálculo y selector compartidos)
 // ============================================================================
 
 const CONV_META_MES = 30;                      // conversaciones por hotel y mes completo
 const CONV_START    = new Date(2026, 2, 29);   // Total Conversations existe desde 29/03/2026
 
-let matrixKpi = 'wmsr';   // KPI visible en la matriz
+let monthlyKpi  = 'wmsr';   // KPI visible en todos los paneles mensuales
+let monthlyData = null;     // Resultado de calcMonthlyKPIsByHotel() para el filtro actual
 
 // Porcentaje entero; si el redondeo contradice el color (ej. 99.6% → "100%" en amarillo), un decimal
 function fmtPctByColor(v, colorFn) {
@@ -3486,7 +3487,7 @@ function fmtPctByColor(v, colorFn) {
   return (colorFn(r) === colorFn(v) ? r : (Math.floor(v * 10) / 10).toFixed(1)) + '%';
 }
 
-const MATRIX_KPIS = [
+const MONTHLY_KPIS = [
   { key: 'wmsr', label: 'WMSR', name: 'Welcome Message Sent Ratio', meta: 'Meta ≥ 70%',
     ranges: ['≥70%', '50–69%', '<50%'],
     color: v => wmsrColor(v), fmt: k => fmtPctByColor(k.wmsr, wmsrColor) },
@@ -3546,37 +3547,78 @@ function calcMonthlyKPIsByHotel(cFilter) {
   return { months, codes, byHotel, global };
 }
 
-function setMatrixKPI(key) {
-  const scroller = document.querySelector('#matrix-panel .mx-scroll');
-  const left = scroller ? scroller.scrollLeft : 0;
-  matrixKpi = key;
-  renderHotelMonthMatrix();
-  // Conservar posición de scroll y foco al redibujar
-  const panel = document.getElementById('matrix-panel');
-  const newScroller = panel.querySelector('.mx-scroll');
-  if (newScroller) newScroller.scrollLeft = left;
-  const tab = panel.querySelector('.mx-tab.active');
-  if (tab) tab.focus({ preventScroll: true });
+function currentMonthlyKpi() {
+  return MONTHLY_KPIS.find(k => k.key === monthlyKpi) || MONTHLY_KPIS[0];
 }
 
-function renderHotelMonthMatrix() {
+// Total Conversations tiene su propia cobertura (existe desde 29/03/2026)
+function coverageFor(m, kpi) {
+  return kpi.key === 'totalConv' ? m.convCov : m.cov;
+}
+
+function isPartialMonth(m, kpi) {
+  const c = coverageFor(m, kpi);
+  return c.partial && c.days > 0;
+}
+
+// Selector de KPI compartido: cambiarlo en un panel lo cambia en todos
+function buildKpiTabs(panelId) {
+  const kpi = currentMonthlyKpi();
+  return `<div class="mx-tabs" role="group" aria-label="KPI">
+    ${MONTHLY_KPIS.map(k => `<button type="button" class="mx-tab${k === kpi ? ' active' : ''}" aria-pressed="${k === kpi}" title="${k.name}" onclick="setMonthlyKPI('${k.key}','${panelId}')">${k.label}</button>`).join('')}
+  </div>`;
+}
+
+const MONTHLY_PANELS = [
+  { id: 'matrix-panel', render: data => renderHotelMonthMatrix(data) }
+];
+
+// Calcula una sola vez y dibuja todos los paneles mensuales
+function renderMonthlyPanels() {
+  monthlyData = calcMonthlyKPIsByHotel(document.getElementById('country-filter').value);
+  drawMonthlyPanels();
+}
+
+function drawMonthlyPanels() {
+  const visible = monthlyData.months.length >= 2;
+  MONTHLY_PANELS.forEach(p => {
+    const el = document.getElementById(p.id);
+    if (!el) return;
+    el.style.display = visible ? 'block' : 'none';
+    if (visible) p.render(monthlyData);
+  });
+}
+
+function setMonthlyKPI(key, panelId) {
+  monthlyKpi = key;
+  redrawMonthlyPanels(panelId, '.mx-tab.active');
+}
+
+// Redibuja sin recalcular; conserva scroll, foco y la posición del panel que se usó
+function redrawMonthlyPanels(panelId, focusSelector) {
+  const panel = document.getElementById(panelId);
+  const top = panel.getBoundingClientRect().top;
+  const lefts = MONTHLY_PANELS.map(p => document.querySelector(`#${p.id} .mx-scroll`)?.scrollLeft || 0);
+  drawMonthlyPanels();
+  MONTHLY_PANELS.forEach((p, i) => {
+    const scroller = document.querySelector(`#${p.id} .mx-scroll`);
+    if (scroller) scroller.scrollLeft = lefts[i];
+  });
+  window.scrollBy(0, panel.getBoundingClientRect().top - top);
+  const target = panel.querySelector(focusSelector);
+  if (target) target.focus({ preventScroll: true });
+}
+
+// ── Matriz hotel × mes
+function renderHotelMonthMatrix({ months, codes, byHotel, global }) {
   const panel = document.getElementById('matrix-panel');
-  if (!panel) return;
-
   const cFilter = document.getElementById('country-filter').value;
-  const { months, codes, byHotel, global } = calcMonthlyKPIsByHotel(cFilter);
-  if (months.length < 2) {
-    panel.style.display = 'none';
-    return;
-  }
-
-  const kpi = MATRIX_KPIS.find(k => k.key === matrixKpi) || MATRIX_KPIS[0];
+  const kpi = currentMonthlyKpi();
   const isConv = kpi.key === 'totalConv';
-  const covOf = m => isConv ? m.convCov : m.cov;
-  const isPartial = m => covOf(m).partial && covOf(m).days > 0;
+  const isPartial = m => isPartialMonth(m, kpi);
 
   const headCells = months.map(m => {
-    const c = covOf(m);
+    const c = coverageFor(m, kpi);
     return `<th scope="col">${m.label}${isPartial(m) ? `<span class="mx-partial">parcial ${c.days}/${c.daysInMonth} d</span>` : ''}</th>`;
   }).join('');
 
@@ -3604,7 +3646,6 @@ function renderHotelMonthMatrix() {
     ? `${kpi.meta}, prorrateada en meses parciales · Global: ${CONV_META_MES} × ${codes.length} hoteles`
     : kpi.meta;
 
-  panel.style.display = 'block';
   panel.innerHTML = `
     <div class="section-header" style="margin-bottom:16px">
       <div class="section-title">Matriz Histórica — Hotel × Mes</div>
@@ -3612,9 +3653,7 @@ function renderHotelMonthMatrix() {
     </div>
     <div class="mx-card">
       <div class="mx-toolbar">
-        <div class="mx-tabs" role="group" aria-label="KPI de la matriz">
-          ${MATRIX_KPIS.map(k => `<button type="button" class="mx-tab${k === kpi ? ' active' : ''}" aria-pressed="${k === kpi}" title="${k.name}" onclick="setMatrixKPI('${k.key}')">${k.label}</button>`).join('')}
-        </div>
+        ${buildKpiTabs('matrix-panel')}
         <div class="mx-legend">
           ${legendItem('mx-green', escHtml(kpi.ranges[0]))}
           ${legendItem('mx-yellow', escHtml(kpi.ranges[1]))}
