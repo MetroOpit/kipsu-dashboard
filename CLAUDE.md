@@ -48,7 +48,7 @@ Paneles mensuales (matriz, ranking, comparación): `renderMonthlyPanels` calcula
 - [ ] Confirmar que el Sheet ya tiene el orden H/I/J nuevo y que el Apps Script devuelve A–J.
 - [x] Umbral de Conv por hotel en la tabla y la tarjeta: prorrateado al período.
 - [x] Panel de Tendencia (`renderTrendCharts`): meta de Conv prorrateada al período y al número de hoteles.
-- [ ] `getTrendPeriods()`: el período anterior cubre un día menos que el actual (6 vs 7, 29 vs 30), aunque el rótulo muestra el rango completo. Afecta los valores "anterior" y las flechas ▲▼ de Tendencia.
+- [x] `getTrendPeriods()`: el período anterior cubre los mismos días calendario que el actual; un mes en curso se compara solo hasta el último día con datos.
 - [ ] Persistencia de filtros tras recargar (↻): forzar `onCountryChange()`.
 - [ ] `buildSparkline()` definida y sin uso: reutilizar o eliminar.
 - [ ] `ADMIN_KEY` está en texto plano en el JS público: no protege nada real; rotar y/o mover la validación al Apps Script.

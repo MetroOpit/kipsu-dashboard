@@ -2401,11 +2401,14 @@ function cancelLoad() {
 // ============================================================================
 
 function getTrendPeriods(currentStartDate, currentEndDate) {
-  // Calcula el período anterior con la misma duración que el actual
-  const duration = currentEndDate - currentStartDate;
-  const prevEnd   = new Date(currentStartDate.getTime() - 1);       // 1ms antes del inicio actual
-  const prevStart = new Date(currentStartDate.getTime() - duration - 1);
-  return { prevStart, prevEnd };
+  // Período anterior: los mismos días calendario que el actual, justo antes de su inicio.
+  // Se cuentan días y no milisegundos: el fin puede venir a las 00:00 o a las 23:59:59
+  const y = currentStartDate.getFullYear(), m = currentStartDate.getMonth(), d = currentStartDate.getDate();
+  const endDay = new Date(currentEndDate.getFullYear(), currentEndDate.getMonth(), currentEndDate.getDate());
+  const days = Math.round((endDay - new Date(y, m, d)) / 86400000) + 1;
+  const prevStart = new Date(y, m, d - days);
+  const prevEnd   = new Date(y, m, d - 1, 23, 59, 59, 999);
+  return { prevStart, prevEnd, days };
 }
 
 function calcPeriodKPIsByDay(startDate, endDate, hotelFilter) {
@@ -2523,8 +2526,11 @@ function renderTrendCharts(startDate, endDate2, hotelFilter) {
   const panel = document.getElementById('trend-panel');
   if (!panel) return;
 
-  const { prevStart, prevEnd } = getTrendPeriods(startDate, endDate2);
-  const periodDays = Math.round((endDate2 - startDate) / 86400000) + 1;
+  // Un mes en curso llega solo hasta el último día con datos: comparar 7 días contra 7, no contra 31
+  const lastData = new Date(Math.max(...allRecords.filter(r => r.dateObj).map(r => r.dateObj.getTime())));
+  if (endDate2 > lastData && lastData >= startDate) endDate2 = lastData;
+
+  const { prevStart, prevEnd, days: periodDays } = getTrendPeriods(startDate, endDate2);
   const prevLabel  = `${formatDate(prevStart)} → ${formatDate(prevEnd)}`;
   const curLabel   = `${formatDate(startDate)} → ${formatDate(endDate2)}`;
   const fmtSec = s => { if (!s && s !== 0) return '—'; const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=Math.floor(s%60); return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sc).padStart(2,'0')}`; };
