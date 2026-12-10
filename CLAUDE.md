@@ -1,7 +1,7 @@
 # KIPSU Dashboard — Guía de desarrollo
 
 Dashboard operativo de mensajería KIPSU para la operadora hotelera (Colombia, Perú, Chile).
-App de un solo archivo (`index.html`, ~4.200 líneas): HTML + CSS + JS vanilla, sin frameworks ni dependencias (solo Google Fonts).
+App de un solo archivo (`index.html`, ~4.900 líneas): HTML + CSS + JS vanilla, sin frameworks ni dependencias (solo Google Fonts).
 Producción: GitHub Pages — https://metroopit.github.io/kipsu-dashboard/ (deploy = push a `main`).
 
 ## Reglas de desarrollo
@@ -41,6 +41,9 @@ Al agregar un hotel: actualizarlos ambos + los textos fijos "14" (logo-sub, bs-t
 `renderTrendCharts` · `renderHeatmap` · `renderComplianceHistory` · `populateHotelFilter` · `onCountryChange` ·
 `syncBottomSheet` · `getFilteredRecords` · `checkAdminMode`
 
+Paneles mensuales (matriz, ranking, comparación): `renderMonthlyPanels` calcula una vez con `calcMonthlyKPIsByHotel` y dibuja los registrados en
+`MONTHLY_PANELS`. Comparten el KPI (`setMonthlyKPI`). Ignoran los filtros de período y hotel; respetan el de país.
+
 ## Pendientes conocidos
 - [ ] Confirmar que el Sheet ya tiene el orden H/I/J nuevo y que el Apps Script devuelve A–J.
 - [ ] Umbral de Conv por hotel en la tabla (fijo ≥5 / 2–4 / <2): prorratear al período.
@@ -60,7 +63,7 @@ Objetivo: ver cómo cerró cada hotel mes a mes en cada KPI y compararlo con los
 - Ocultar el panel si hay menos de 2 meses de datos (igual que el histórico actual).
 - Móvil: scroll horizontal con la columna de hotel fija. Mantener las reglas de responsive existentes.
 
-### 2. Comparación entre hoteles: tendencia multi-hotel y ranking mensual
+### 2. Comparación entre hoteles: tendencia multi-hotel y ranking mensual — ✅ implementada
 Depende de la #1: reutilizar el selector de KPI y el helper de agregación mensual por hotel (sugerido: `calcMonthlyKPIsByHotel()`), para no recalcular en cada panel. Las dos partes son independientes y pueden hacerse por separado.
 - **2a. Líneas multi-hotel por mes.** El usuario elige los hoteles a comparar (máx. 5) y ve su evolución mensual contra el promedio del grupo (ponderado) y la línea de meta. Mes sin datos = hueco en la línea, nunca cero. Mes parcial = punto hueco. SVG vanilla, en el estilo de `buildTrendSVG`. No depender solo del color: marcadores distintos por serie.
 - **2b. Ranking mensual con variación.** Selector de mes (por defecto el último mes completo) y de KPI. Hoteles ordenados por el KPI, con valor, color de umbral y ▲▼ frente al mes anterior. En Avg. Response Time menor es mejor, así que se invierte el orden y el color de la flecha (igual que en `renderTrendCharts`). Hoteles sin datos al final. Respeta el filtro de país.
