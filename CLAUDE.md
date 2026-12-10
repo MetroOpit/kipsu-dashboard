@@ -44,6 +44,9 @@ Al agregar un hotel: actualizarlos ambos + los textos fijos "14" (logo-sub, bs-t
 Paneles mensuales (matriz, ranking, comparación): `renderMonthlyPanels` calcula una vez con `calcMonthlyKPIsByHotel` y dibuja los registrados en
 `MONTHLY_PANELS`. Comparten el KPI (`setMonthlyKPI`). Ignoran los filtros de período y hotel; respetan el de país.
 
+Modo presentación (`setPresentMode`, botón en el header, solo > 1024 px): clase `html.present` con su propio bloque de CSS al final del `<style>`; agranda y contrasta todo
+para compartir pantalla en Meet/Teams. Solo cambia estilos, no datos. Al agregar un panel, revisarlo también en este modo (texto ≥ 13px y colores sólidos en las celdas).
+
 ## Pendientes conocidos
 - [ ] Confirmar que el Sheet ya tiene el orden H/I/J nuevo y que el Apps Script devuelve A–J.
 - [x] Umbral de Conv por hotel en la tabla y la tarjeta: prorrateado al período.
